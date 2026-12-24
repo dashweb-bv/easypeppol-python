@@ -1,4 +1,4 @@
-"""Send UBL and PDF invoices through Peppol."""
+"""Send invoices and credit notes through Peppol."""
 
 from ._client import EasyPeppol, SendAndWaitResponse, SendAndWaitResponseData
 from ._error import ApiError

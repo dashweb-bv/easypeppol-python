@@ -3,20 +3,40 @@
 [![PyPI version](https://img.shields.io/pypi/v/easypeppol.svg)](https://pypi.org/project/easypeppol/)
 [![License](https://img.shields.io/pypi/l/easypeppol.svg)](https://opensource.org/license/mit)
 
-Send your UBL invoices through Peppol from Python with one call, together with the PDF and attachments.
+Send invoices and credit notes through Peppol from Python with one call: give the details, such as the customer and the lines, or your own UBL.
 
 - **No access point of your own.** The [Factuur Simpel Peppol API](https://www.budgetinvoice.com/features/peppol-api) checks your invoice, sends it over the Peppol network and follows its status.
 - **Free to test.** With a Test key the invoice arrives in your own account and never at your customer.
 - **No need to keep asking.** A [webhook](#webhooks) tells your server when an invoice is delivered, or why not.
-- **No UBL needed.** Do you only have a PDF? The API [reads the invoice from it](#only-a-pdf), and sends it after your approval.
+- **With or without UBL.** Give the [details](#with-details), and the API makes the UBL and a PDF for your customer. Or send [your own UBL](#with-your-own-ubl). Do you only have a PDF? The API [reads the invoice from it](#only-a-pdf), and sends it after your approval.
+- **Receive too.** Your software can [get the invoices](#receive-invoices) that your suppliers send you through Peppol.
 - **Nothing is sent twice.** Give each invoice a key of its own, and you can safely repeat a request.
 - **Types** for every request, answer and error, and no other dependencies.
+
+## Pricing
+
+This package, testing with a Test key and your Peppol registration are free. With a Live key you pay for each invoice that you send. You need no plan, and there is no monthly fee and no minimum volume.
+
+| Invoices per calendar month | Price per invoice |
+| --------------------------- | ----------------- |
+| 1 to 3,000                  | €0.35             |
+| 3,001 to 10,000             | €0.25             |
+| 10,001 to 50,000            | €0.18             |
+| 50,001 to 250,000           | €0.15             |
+| From 250,001                | €0.12             |
+
+All prices exclude VAT and can change, so [check the current prices](https://www.budgetinvoice.com/features/peppol-api#api-pricing-heading). Each price is only for the invoices in its own row: for 5,000 invoices in a month you pay 3,000 × €0.35 + 2,000 × €0.25 = €1,550.
+
+- **Only a PDF** costs €0.02 extra per invoice, because the API makes the e-invoice from it. An invoice as `details` costs the same as your own UBL, and a PDF or attachments with it cost nothing extra.
+- **Receiving** invoices and viewing them in your account is free. One that your software [gets](#receive-invoices), or that is forwarded by email, costs the same as an invoice that you send and counts in the same table. You pay for it once.
+- **What counts:** an invoice that the network accepted, also when the delivery fails after that. When you then send it again, it counts again.
+- **What does not count:** an invoice that failed before that, a PDF that was not sent, and a repeated request with the same `idempotency_key`.
 
 ## Before you start
 
 1. [Create an account](https://www.budgetinvoice.com/developers/getting-started) and a Test key in the Peppol & PDF API console.
 2. Store the key as the environment variable `API_KEY` on your server. Never use this package in a browser or app: others can read your key there.
-3. [Request activation](https://www.budgetinvoice.com/support) of the Peppol API for your company. You can already do the first request below without it.
+3. Turn on Peppol in the settings of your account. You can already do the first request below without it.
 
 ## Install
 
@@ -45,6 +65,61 @@ Do you use `asyncio`? Then call each method in a thread, such as `await asyncio.
 
 ## Send an invoice
 
+`send_invoice` takes the invoice in one of two ways, and does the rest for you:
+
+| What you have                                                  | What you send               | What the API does                                              |
+| -------------------------------------------------------------- | --------------------------- | -------------------------------------------------------------- |
+| The details of the invoice, such as the customer and the lines | [`details`](#with-details)  | Calculates the totals and the VAT, and makes the UBL and a PDF |
+| A UBL file from your own software                              | [`xml`](#with-your-own-ubl) | Checks your UBL and sends it                                   |
+
+Send one of the two, not both. The price, the answer, the [status](#statuses) and the [webhooks](#webhooks) are the same, and `send_and_wait` takes both too. Do you have neither? Then [send only the PDF](#only-a-pdf).
+
+### With details
+
+```py
+import os
+
+from easypeppol import EasyPeppol
+
+peppol = EasyPeppol(api_key=os.environ["API_KEY"])
+
+answer = peppol.send_invoice(
+    # Your own value for this invoice. Use it again when no answer comes.
+    idempotency_key="invoice-2027-0001",
+    body={
+        "details": {
+            "number": "2027-0001",
+            "issueDate": "2027-01-15",
+            "dueDate": "2027-01-29",
+            "customer": {
+                "name": "Klant A",
+                "street": "Klantweg 10",
+                "zip": "3511 AA",
+                "city": "Utrecht",
+                "country": "NL",
+                "companyNumber": "87654321",
+            },
+            "lines": [
+                {"description": "Advice", "quantity": 2, "unitPrice": 95, "vatRate": 21},
+                {"description": "Handbook", "unitPrice": 25, "vatRate": 9},
+            ],
+            "iban": "NL91ABNA0417164300",
+        },
+    },
+)
+print(answer["data"]["submissionId"], answer["data"]["status"])
+```
+
+- The sender is your company, with the name, address and numbers from your settings in Factuur Simpel.
+- The invoice goes to the Peppol ID that the `companyNumber` or `vatNumber` of the customer stands for. Does your customer have another one? Then give it in `peppolId`.
+- Amounts are in euros and without VAT. Do your prices include VAT? Then set `pricesIncludeVat`.
+- For lines without VAT, set `vatRate` to 0 and say why in `zeroVatReason`, such as `reverse_charge`.
+- Is something wrong or missing? Then you get an [error](#errors) that names the fields, such as `details.lines[0].vatRate`, and nothing is sent.
+
+[The reference](https://www.budgetinvoice.com/developers/reference/peppol-api) has all fields, such as discounts, a direct debit and a note.
+
+### With your own UBL
+
 ```py
 import os
 from base64 import b64encode
@@ -54,17 +129,52 @@ from easypeppol import EasyPeppol
 
 peppol = EasyPeppol(api_key=os.environ["API_KEY"])
 
-answer = peppol.send_invoice(
-    # Your own value for this invoice. Use it again when no answer comes.
+peppol.send_invoice(
     idempotency_key="invoice-2026-0001",
     body={"xml": b64encode(Path("invoice.xml").read_bytes()).decode()},
 )
-print(answer["data"]["submissionId"], answer["data"]["status"])
 ```
 
 `xml` is one UBL invoice in base64, with the Peppol address of the recipient in it. Do you have the XML as a text? Then use `b64encode(xml.encode()).decode()`.
 
-### With the PDF and attachments
+### Credit notes
+
+With `details`, set `type` to `credit_note` and give the number of the invoice that it is about in `creditedInvoice`. Give all amounts as positive amounts:
+
+```py
+import os
+
+from easypeppol import EasyPeppol
+
+peppol = EasyPeppol(api_key=os.environ["API_KEY"])
+
+peppol.send_invoice(
+    idempotency_key="credit-2027-0002",
+    body={
+        "details": {
+            "type": "credit_note",
+            "number": "2027-0002",
+            "creditedInvoice": "2027-0001",
+            "issueDate": "2027-01-20",
+            "customer": {
+                "name": "Klant A",
+                "street": "Klantweg 10",
+                "zip": "3511 AA",
+                "city": "Utrecht",
+                "country": "NL",
+                "companyNumber": "87654321",
+            },
+            "lines": [{"description": "Handbook", "unitPrice": 25, "vatRate": 9}],
+        },
+    },
+)
+```
+
+With your own UBL, send an `Invoice` with negative amounts. The API does not take a UBL `CreditNote`.
+
+### A PDF and attachments
+
+Add them next to `details` or `xml`:
 
 ```py
 import os
@@ -90,13 +200,11 @@ peppol.send_invoice(
 )
 ```
 
-The API puts the files in the UBL invoice for you.
-
-Do you still need to make the PDF? The [PDF API](https://www.budgetinvoice.com/developers/reference/pdf-api) creates it from your data. One API key can have the permissions for both APIs.
+The API puts the files in the UBL invoice for you. With `details` and without `pdf`, it makes a PDF itself, in a plain design. Do you want your own design? The [PDF API](https://www.budgetinvoice.com/developers/reference/pdf-api) creates the PDF from your data. One API key can have the permissions for both APIs.
 
 ### Only a PDF
 
-Does your software make no UBL? Then send the PDF:
+Do you have nothing but the PDF of the invoice? Then send that:
 
 ```py
 import os
@@ -195,9 +303,30 @@ A message looks like this. [The reference](https://www.budgetinvoice.com/develop
 
 With **Send test message** in the console you try your address. That message has `test: true` and is about an invoice that does not exist. [Read more about webhooks](https://www.budgetinvoice.com/developers/webhooks).
 
-### Received invoices
+## Receive invoices
 
-Your webhook can also get the invoices and credit notes that you receive through Peppol, once you [turn on forwarding](https://www.budgetinvoice.com/developers/webhooks#received-documents). Such a message has the `type` `peppol.document.received`, while a message about a status has no `type`. Let your server handle both before you turn it on, and download the files within 30 days. The links in `files.ubl.url` and `files.pdf.url` need no API key: anyone who has them can download the files, so keep them secret.
+Your software can also get the invoices and credit notes that you receive through Peppol, each with the UBL file and a PDF. Turn it on under Received in the [Peppol & PDF API console](https://app.budgetinvoice.com/api-console), for Test, for Live or for both. You get what arrives after that.
+
+Get them with an API key that has the permission to receive:
+
+```py
+import os
+
+from easypeppol import EasyPeppol
+
+peppol = EasyPeppol(api_key=os.environ["API_KEY"])
+
+# Only what you did not get with get_received_document yet.
+for item in peppol.list_received_documents_all(fetched=False):
+    document = peppol.get_received_document(document_id=item["documentId"])["data"]
+    print(document["type"], document["supplier"]["name"], document["number"], document["total"])
+```
+
+- The files are at `files.ubl.url` and `files.pdf.url`. The links need no API key: anyone who has them can download the files, so keep them secret.
+- Download the files within 30 days. After that, the links and `get_received_document` no longer work.
+- With a Live key you pay for a document once, the same as for an invoice that you send. If your balance is too low for it, you get an error with the code `insufficient_balance` and pay nothing. The list and everything with a Test key are free.
+
+Your [webhook](#webhooks) can get them too, as soon as they arrive. Such a message has the `type` `peppol.document.received`, and in `document` the same as `get_received_document` gives in `data`. A document that only your webhook got stays new in the list, until you get it with `get_received_document`: compare the `documentId` when you use both. A message about a status has no `type`. Let your server handle both before you turn it on. [Read more about received documents](https://www.budgetinvoice.com/developers/webhooks#received-documents).
 
 ## Wait until the invoice is sent
 
@@ -285,7 +414,7 @@ except ApiError as error:
 ```
 
 - `status` and `code` are for your code. [All codes](https://www.budgetinvoice.com/developers/errors) are in the documentation. The API can add codes, so go by `status` for a code that you do not know.
-- `errors` has the field and the message of each error in your input.
+- `errors` has the field and the message of each error in your input, such as `details.customer.companyNumber`.
 - `request_id` lets support find the request. Keep it in your log. Only an error that does not reach the API has none.
 - `submission_id` is the submission that the API already has: the earlier one when the `code` is `duplicate_invoice`, if you sent that one with the API, or the new one after `send_and_wait`.
 - `problems` is what is wrong in the invoice when the `code` is `invoice_has_problems`, after `approve_pdf`.
@@ -300,7 +429,7 @@ It repeats nothing else, because the invoice may already have been accepted. Whe
 
 ## Go live
 
-Replace the Test key, which starts with `fs_test_`, by a Live key, which starts with `fs_live_`. Do you use a webhook? Then set the Live signing secret with it. Your code stays the same, but `list_test_invoices` only works with a Test key. With a Live key the invoice really goes to your customer and you [pay per invoice](https://www.budgetinvoice.com/features/peppol-api).
+Activate the Peppol API in the [Peppol & PDF API console](https://app.budgetinvoice.com/api-console) and top up your balance. Then replace the Test key, which starts with `fs_test_`, by a Live key, which starts with `fs_live_`. Do you use a webhook? Then set the Live signing secret with it. Your code stays the same, but `list_test_invoices` only works with a Test key. With a Live key the invoice really goes to your customer and its [price](https://www.budgetinvoice.com/features/peppol-api) comes off your balance. When the balance is too low, the API sends nothing and the `code` is `insufficient_balance`: top up and repeat the request with the same `idempotency_key`.
 
 ## Options
 

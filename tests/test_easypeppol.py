@@ -128,6 +128,21 @@ class EasyPeppolTest(unittest.TestCase):
         self.peppol.send_invoice(body=body, idempotency_key="invoice-1")
         self.assertEqual([body for *_, body in Api.requests], [INVOICE["body"]] * 2)
 
+    def test_gives_the_received_documents_of_all_pages(self):
+        self.answer(
+            answer({"data": [{"documentId": "1"}], "nextCursor": "a&b"}),
+            answer({"data": [{"documentId": "2"}], "nextCursor": None}),
+        )
+        found = self.peppol.list_received_documents_all(fetched=False)
+        self.assertEqual([item["documentId"] for item in found], ["1", "2"])
+        self.assertEqual(
+            [request for request, *_ in Api.requests],
+            [
+                "GET /v1/peppol/received-documents?fetched=false&limit=100",
+                "GET /v1/peppol/received-documents?fetched=false&limit=100&cursor=a%26b",
+            ],
+        )
+
     def test_sends_an_invoice_and_waits_until_it_is_sent(self):
         self.answer(answer_with("sending"), answer_with("sending", sent=True))
         self.assertEqual(

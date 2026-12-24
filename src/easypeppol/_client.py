@@ -57,15 +57,15 @@ class EasyPeppol(Operations):
     def send_and_wait(
         self,
         *,
-        body: types.PeppolInvoiceRequest,
+        body: types.PeppolInvoiceDetailsRequest | types.PeppolInvoiceRequest,
         idempotency_key: str,
         timeout: float = 60,
     ) -> SendAndWaitResponse:
-        """Send one UBL invoice and wait until it is sent
+        """Send one invoice or credit note and wait until it is sent
 
         **It does not wait until the recipient has the invoice.** That can take a while: often less than a minute, but sometimes several minutes. Use a [webhook](https://www.budgetinvoice.com/developers/webhooks) or `get_status` to hear whether it was delivered.
 
-        It sends the invoice as `send_invoice` does and then requests the status every few seconds, so the API key needs the permission for both.
+        It sends the invoice as `send_invoice` does, from its `details` or from your own UBL in `xml`, and then requests the status every few seconds, so the API key needs the permission for both.
 
         - `sent`: the network accepted the invoice and is delivering it, which can still fail.
         - `failed`: the invoice was refused. This raises no error, so check the status. `errorMessage` says what went wrong.

@@ -2,7 +2,7 @@ import json
 import re
 import socket
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future
 from contextlib import suppress
 from contextvars import copy_context
@@ -12,6 +12,7 @@ from http.client import HTTPException
 from threading import Thread
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import (
     HTTPErrorProcessor,
     HTTPHandler,
@@ -116,6 +117,7 @@ class Http:
         method: str,
         route: str,
         *,
+        query: Mapping[str, Any] | None = None,
         body: Mapping[str, Any] | None = None,
         idempotency_key: str | None = None,
         **path: str,
@@ -126,6 +128,13 @@ class Http:
             if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
                 raise ValueError(f"{name} is missing or not valid")
         url = self._base_url + route.format(**path)
+        given = {
+            name: str(value).lower() if isinstance(value, bool) else value
+            for name, value in (query or {}).items()
+            if value is not None
+        }
+        if given:
+            url += f"?{urlencode(given)}"
         # Before the first attempt, so that a repeated request is the same one.
         data = None if body is None else json.dumps(body, allow_nan=False).encode()
 
@@ -208,6 +217,17 @@ class Http:
             # reports a crash can show those.
             error = error.with_traceback(None)
         raise error
+
+
+def all_pages(get_page: Callable[[str | None], Any]) -> Iterator[Any]:
+    """The records of all pages, one page at a time."""
+    cursor = None
+    while True:
+        page = get_page(cursor)
+        yield from page["data"]
+        cursor = page.get("nextCursor")
+        if not cursor:
+            return
 
 
 def _seconds(header: str | None) -> int | None:
