@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from .._http import Http, all_pages
 from . import types
 
-USER_AGENT = "easypeppol-python/1.4.0"
+USER_AGENT = "easypeppol-python/1.5.0"
 
 
 class Operations:
