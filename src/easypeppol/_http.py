@@ -127,6 +127,12 @@ class Http:
             # An empty ID would call another route.
             if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
                 raise ValueError(f"{name} is missing or not valid")
+        if idempotency_key is not None:
+            idempotency_key = str(idempotency_key)
+            # The rule of the API. The error of urllib for another key shows the
+            # API key.
+            if not re.fullmatch(r"[\x21-\x7e]+", idempotency_key):
+                raise ValueError("idempotency_key is missing or not valid")
         url = self._base_url + route.format(**path)
         given = {
             name: str(value).lower() if isinstance(value, bool) else value

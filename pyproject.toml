@@ -4,7 +4,7 @@ build-backend = "flit_core.buildapi"
 
 [project]
 name = "easypeppol"
-version = "1.3.0"
+version = "1.4.0"
 description = "Send invoices and credit notes through Peppol from Python, with or without UBL, follow them with a webhook, and receive invoices."
 readme = "README.md"
 license = "MIT"
