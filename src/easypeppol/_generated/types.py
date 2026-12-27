@@ -1125,6 +1125,7 @@ ApiErrorCode: TypeAlias = Literal[
     "pdf_encrypted",
     "pdf_too_large",
     "pdf_too_many_pages",
+    "peppol_ownership_required",
     "peppol_registration_mismatch",
     "peppol_sending_not_enabled",
     "rate_limit_exceeded",
