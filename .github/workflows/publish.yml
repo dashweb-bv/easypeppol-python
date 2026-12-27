@@ -60,7 +60,7 @@ jobs:
     needs: build
     if: needs.build.outputs.new == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 40
     # Only open to main. PyPI trusts this file together with this environment.
     environment: pypi
     permissions:
@@ -70,7 +70,25 @@ jobs:
         with:
           name: package
           path: dist/
+      # Sigstore, which signs the package, is sometimes down for a while.
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        id: first
+        continue-on-error: true
         with:
           # So that a new try can finish an upload that stopped halfway.
+          skip-existing: true
+      # A new try refuses the signatures that the last one left behind.
+      - if: steps.first.outcome == 'failure'
+        run: sleep 300 && rm -f dist/*.attestation
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        id: second
+        if: steps.first.outcome == 'failure'
+        continue-on-error: true
+        with:
+          skip-existing: true
+      - if: steps.second.outcome == 'failure'
+        run: sleep 900 && rm -f dist/*.attestation
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        if: steps.second.outcome == 'failure'
+        with:
           skip-existing: true
