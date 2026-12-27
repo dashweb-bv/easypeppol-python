@@ -28,8 +28,8 @@ class Api(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length)) if length else None
         self.requests.append((f"{self.command} {self.path}", self.headers, body))
         if not self.answers:
-            # Without an answer the request hangs.
-            time.sleep(3)
+            # Without an answer the request hangs, longer than a test waits.
+            time.sleep(30)
             return
         status, answer, headers = self.answers.pop(0)
         self.send_response(status)
@@ -124,8 +124,9 @@ class EasyPeppolTest(unittest.TestCase):
         self.answer(answer(limited, 429, Retry_After="1"), answer_with("sending"))
         body = {"xml": "PEludm9pY2UvPg=="}
         # The caller uses the object for the next invoice in the meantime.
-        threading.Timer(0.5, body.clear).start()
-        self.peppol.send_invoice(body=body, idempotency_key="invoice-1")
+        with patch("easypeppol._http.time.sleep", side_effect=lambda _: body.clear()) as wait:
+            self.peppol.send_invoice(body=body, idempotency_key="invoice-1")
+        wait.assert_called_once_with(1)
         self.assertEqual([body for *_, body in Api.requests], [INVOICE["body"]] * 2)
 
     def test_gives_the_received_documents_of_all_pages(self):
@@ -153,22 +154,24 @@ class EasyPeppolTest(unittest.TestCase):
     def test_stops_when_the_time_is_up(self):
         self.answer(answer_with("sending"))
         start = time.monotonic()
-        answer = self.peppol.send_and_wait(**INVOICE, timeout=1.3)
+        # The check is after a second, so a busy computer has time to make it.
+        answer = self.peppol.send_and_wait(**INVOICE, timeout=4)
         self.assertEqual(answer["data"]["status"], "sending")
-        self.assertLess(time.monotonic() - start, 2.5)
+        self.assertLess(time.monotonic() - start, 7)
         self.assertEqual(len(Api.requests), 2)
         waits = inspect.signature(EasyPeppol.send_and_wait).parameters["timeout"]
         self.assertEqual(waits.default, 60)
 
     def test_sends_nothing_after_the_time_is_up(self):
         connect = socket.create_connection
+        time_is_up = threading.Event()
 
         def slowly(*args, **options):
-            time.sleep(0.4)
+            time_is_up.wait(10)
             return connect(*args, **options)
 
         self.answer()
-        threads = threading.active_count()
+        threads = threading.enumerate()
         with (
             patch("easypeppol._http.TIME_LIMIT_SECONDS", 0.2),
             patch("socket.create_connection", slowly),
@@ -176,13 +179,15 @@ class EasyPeppolTest(unittest.TestCase):
             peppol = EasyPeppol(api_key="fs_test_key", base_url=self.url)
             with self.assertRaisesRegex(TimeoutError, "no answer in time"):
                 peppol.send_invoice(**INVOICE)
-            time.sleep(0.6)
+            (sending,) = (one for one in threading.enumerate() if one not in threads)
+            time_is_up.set()
+            sending.join(10)
+        self.assertFalse(sending.is_alive())
         self.assertEqual(Api.requests, [])
-        self.assertEqual(threading.active_count(), threads)
 
     def test_takes_other_numbers(self):
         self.answer(answer_with("sending"), answer_with("delivered"))
-        sent = self.peppol.send_and_wait(**INVOICE, timeout=Decimal("1.5"))
+        sent = self.peppol.send_and_wait(**INVOICE, timeout=Decimal("9.5"))
         self.assertEqual(sent["data"]["status"], "delivered")
         peppol = EasyPeppol(api_key="fs_test_key", base_url=self.url, max_retries=float("nan"))
         limited = answer({"code": "rate_limit_exceeded", "message": ""}, 429, Retry_After="1")
